@@ -1,0 +1,216 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// MVP scope: Movies & TV, Podcasts, Music.
+// Extend this enum (+ a migration) when new categories from PRODUCT_SPEC.md ship.
+enum Category {
+  MOVIE_TV
+  PODCAST
+  MUSIC
+}
+
+enum ReactionType {
+  INTERESTED
+  NOT_INTERESTED
+}
+
+// Where a DigestItem's pick came from — lets the UI label it and lets ranking
+// keep the hybrid model's slot allotment honest (followed majority, small
+// editorial + algorithmic allotments). See PRODUCT_SPEC.md §4.
+enum DigestReason {
+  FOLLOWED
+  EDITORIAL
+  ALGORITHMIC
+}
+
+model User {
+  id         String   @id @default(uuid())
+  authId     String   @unique // Supabase auth.users.id
+  email      String   @unique
+  timezone   String   @default("UTC")
+  digestHour Int      @default(6) // local hour (0-23) the daily digest generates at
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  follows           Follow[]
+  modules           Module[]
+  digests           DailyDigest[]
+  reactions         Reaction[]
+  tasteSignals      TasteSignal[]
+  letterboxdAccount LetterboxdAccount?
+  spotifyAccount    SpotifyAccount?
+}
+
+// A followable thing. For MOVIE_TV, externalId is prefixed to disambiguate TMDB's
+// separate ID spaces: "person:<id>" (follow a director/actor, surfaces their new
+// credits) or "title:<id>" (follow one specific movie/show — used for Letterboxd
+// watchlist sync, surfaces once its release date enters the freshness window).
+// Editorial picks are modeled as ContentItems from a well-known Source with isEditorial=true,
+// so the ranking/digest pipeline treats them uniformly instead of as a special case.
+model Source {
+  id          String   @id @default(uuid())
+  category    Category
+  name        String
+  externalId  String? // TMDB id, Spotify artist/show id, etc. Null for editorial sources.
+  imageUrl    String?
+  isEditorial Boolean  @default(false)
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  follows      Follow[]
+  contentItems ContentItem[]
+
+  @@unique([category, externalId])
+}
+
+model Follow {
+  id        String   @id @default(uuid())
+  userId    String
+  sourceId  String
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sourceId])
+}
+
+// A discrete piece of new content (an episode, album, release) tied to a Source.
+model ContentItem {
+  id          String   @id @default(uuid())
+  sourceId    String
+  category    Category
+  title       String
+  url         String
+  imageUrl    String?
+  publishedAt DateTime
+  dedupeKey   String   @unique // e.g. `${category}:${externalId}` to avoid re-ingesting the same item
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  source      Source       @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  digestItems DigestItem[]
+  reactions   Reaction[]
+
+  @@index([category, publishedAt])
+}
+
+// A user's explicit "more/less of this" signal on one item. Hides the item from
+// future digests and feeds TasteSignal (src/lib/taste.ts) so the algorithmic
+// layer adapts over time instead of just reflecting a one-time setup.
+model Reaction {
+  id            String       @id @default(uuid())
+  userId        String
+  contentItemId String
+  type          ReactionType
+  createdAt     DateTime     @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contentItem ContentItem @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, contentItemId])
+}
+
+// A sparse per-user affinity score keyed by a tag like "genre:Science Fiction" or
+// "person:Denis Villeneuve". Accumulated from Letterboxd ratings, reactions, and
+// follows; summed against a candidate's tags to produce a recommendation score.
+// Deliberately not a trained model — see PRODUCT_SPEC.md discussion on why a
+// content-based/tag-affinity approach is what's realistically buildable here.
+model TasteSignal {
+  id        String   @id @default(uuid())
+  userId    String
+  category  Category
+  key       String
+  weight    Float    @default(0)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, category, key])
+}
+
+// A connected Letterboxd profile, synced via its public RSS feeds (diary + watchlist).
+// No OAuth — Letterboxd has no public login API — just the public username.
+model LetterboxdAccount {
+  id         String    @id @default(uuid())
+  userId     String    @unique
+  username   String
+  lastSyncAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// A connected Spotify account (Authorization Code OAuth), used to auto-sync the
+// user's real followed artists + saved shows instead of manual search-and-follow.
+model SpotifyAccount {
+  id            String    @id @default(uuid())
+  userId        String    @unique
+  spotifyUserId String
+  accessToken   String
+  refreshToken  String
+  expiresAt     DateTime
+  lastSyncAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// A user's instance of a category widget on the dashboard's free-form bento grid.
+// x/y/w/h are grid units (not pixels) consumed directly by react-grid-layout.
+model Module {
+  id        String   @id @default(uuid())
+  userId    String
+  category  Category
+  x         Int      @default(0)
+  y         Int      @default(0)
+  w         Int      @default(2)
+  h         Int      @default(2)
+  itemCap   Int      @default(4)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  digestItems DigestItem[]
+
+  @@unique([userId, category])
+}
+
+// One generated snapshot per user per day, so the Today page never re-queries live
+// and the Archive view can page back through history.
+model DailyDigest {
+  id         String   @id @default(uuid())
+  userId     String
+  digestDate DateTime @db.Date
+  createdAt  DateTime @default(now())
+
+  user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items DigestItem[]
+
+  @@unique([userId, digestDate])
+}
+
+// Join of a DailyDigest to the ranked ContentItems it surfaced, per Module.
+model DigestItem {
+  id            String       @id @default(uuid())
+  dailyDigestId String
+  moduleId      String
+  contentItemId String
+  rank          Int
+  reason        DigestReason @default(FOLLOWED)
+
+  dailyDigest DailyDigest @relation(fields: [dailyDigestId], references: [id], onDelete: Cascade)
+  module      Module      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  contentItem ContentItem @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+
+  @@unique([dailyDigestId, moduleId, contentItemId])
+}

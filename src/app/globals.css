@@ -1,26 +1,77 @@
 @import "tailwindcss";
 
+/* next-themes sets data-theme on <html> instead of a "dark" class — this teaches
+   Tailwind's dark: variant to match that, so existing dark: classes elsewhere in
+   the app keep working against the same theme switcher, no per-file changes needed. */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --surface-border: #e5e5e5;
+  --surface-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --text: #171717;
+  --text-muted: #737373;
+  --accent: #171717;
+  --accent-contrast: #ffffff;
+  --radius: 0.9rem;
+  --surface-blur: 0px;
+}
+
+[data-theme="dark"] {
+  --bg: #0a0a0a;
+  --surface: #171717;
+  --surface-border: #262626;
+  --surface-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --text: #ededed;
+  --text-muted: #a3a3a3;
+  --accent: #f5f5f5;
+  --accent-contrast: #171717;
+}
+
+[data-theme="shiny"] {
+  --bg: #0b0b1a;
+  --bg-image:
+    radial-gradient(circle at 15% -10%, rgba(129, 140, 248, 0.35), transparent 45%),
+    radial-gradient(circle at 85% 110%, rgba(217, 70, 239, 0.28), transparent 45%),
+    linear-gradient(180deg, #0b0b1a, #100f22);
+  --surface: rgba(255, 255, 255, 0.06);
+  --surface-border: rgba(255, 255, 255, 0.14);
+  --surface-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --text: #f5f5f7;
+  --text-muted: rgba(245, 245, 247, 0.62);
+  --accent: #c4b5fd;
+  --accent-contrast: #0b0b1a;
+  --radius: 1.1rem;
+  --surface-blur: 20px;
+}
+
+[data-theme="vibrant"] {
+  --bg: #fdf4ff;
+  --bg-image: linear-gradient(135deg, #fdf2f8 0%, #eff6ff 55%, #f5f3ff 100%);
+  --surface: #ffffff;
+  --surface-border: rgba(168, 85, 247, 0.16);
+  --surface-shadow: 0 6px 24px rgba(168, 85, 247, 0.14), 0 1px 3px rgba(0, 0, 0, 0.05);
+  --text: #18181b;
+  --text-muted: #71717a;
+  --accent: #a855f7;
+  --accent-contrast: #ffffff;
+  --radius: 1.1rem;
+  --surface-blur: 0px;
+  --accent-stripe-h: 4px;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--bg-image, var(--bg));
+  background-attachment: fixed;
+  color: var(--text);
+  min-height: 100svh;
   font-family: Arial, Helvetica, sans-serif;
 }
